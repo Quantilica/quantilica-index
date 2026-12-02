@@ -1,9 +1,14 @@
 #!/usr/bin/env python3
 """Gera índice estático de pacotes Python PEP 503 a partir do GitHub Releases.
 
-PENDENTE (outro cartão): PEP 658 — publicar um `.metadata.json` ao lado de
-cada link com a URL `.../<arquivo>.metadata.json`. Aqui só sai o índice de
-links simples.
+PEP 658/714 (Core Metadata sem baixar o wheel): os arquivos moram nas releases do
+GitHub, e o `<wheel>.metadata` tem de estar no mesmo endereço do wheel mais
+`.metadata`. Por isso o `METADATA` é publicado como asset da própria release
+(`<wheel>.metadata`, gravado pelo workflow de release com `core_metadata.py` ou
+pelo `backfill_metadata.py`) e este gerador só aponta para ele: o link do wheel
+ganha `data-core-metadata="sha256=<hex>"` (e o legado `data-dist-info-metadata`)
+quando a release traz o asset irmão. Wheel de release antiga, sem o asset, fica
+sem o atributo, como sempre foi.
 """
 
 from __future__ import annotations
@@ -441,6 +446,26 @@ def fragmento_sha256(digest: str | None) -> str:
     return ""
 
 
+def valor_core_metadata(wheel: dict, assets: dict[str, dict]) -> str | None:
+    """Valor do `data-core-metadata` do wheel, ou None se a release não o serve.
+
+    O PEP 658 exige o `METADATA` em `<url do wheel>.metadata`. Só vale quando a
+    release traz o asset `<wheel>.metadata` e o endereço dele é exatamente o do
+    wheel mais `.metadata` (o GitHub pode trocar caracteres do nome do arquivo:
+    nesse caso o atributo mentiria). Com o `digest` do asset, o valor é
+    `sha256=<hex>`; sem ele, `true` (o PEP 658 aceita quando o hash não existe).
+    """
+    nome = wheel.get("name", "")
+    if not nome.endswith(".whl"):
+        return None
+    irmao = assets.get(nome + ".metadata")
+    url = wheel.get("browser_download_url", "")
+    if not irmao or not url or irmao.get("browser_download_url") != url + ".metadata":
+        return None
+    sha = fragmento_sha256(irmao.get("digest"))
+    return sha[1:] if sha else "true"  # "#sha256=<hex>" -> "sha256=<hex>"
+
+
 def generate_index(registro: Registro | None = None) -> None:
     token = os.environ.get("GITHUB_TOKEN")
     registro = registro or carrega_registro()
@@ -476,6 +501,7 @@ def generate_index(registro: Registro | None = None) -> None:
         links: list[str] = []
         reqpy = requires_python.get(pkg_name)
         for pos, release in enumerate(releases):
+            assets_por_nome = {a.get("name", ""): a for a in release.get("assets", [])}
             for asset in release.get("assets", []):
                 name = asset.get("name", "")
                 download_url = asset.get("browser_download_url", "")
@@ -497,6 +523,14 @@ def generate_index(registro: Registro | None = None) -> None:
                         if reqpy and pos == 0
                         else ""
                     )
+                    core = valor_core_metadata(asset, assets_por_nome)
+                    if core:
+                        # PEP 714 (`data-core-metadata`) e o nome legado do
+                        # PEP 658, para os instaladores que ainda leem só ele.
+                        attr += (
+                            f' data-core-metadata="{core}"'
+                            f' data-dist-info-metadata="{core}"'
+                        )
                     links.append(
                         f'    <a href="{download_url}{sha}"{attr}>{name}</a><br/>'
                     )
