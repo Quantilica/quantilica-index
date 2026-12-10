@@ -23,6 +23,12 @@ vitrine = true
 ci_integracao = true
 json_leve = false
 
+[aneel]
+docs_pasta = "energia"
+vitrine = false
+ci_integracao = false
+json_leve = false
+
 [anp]
 docs_pasta = "petroleo"
 vitrine = true
@@ -56,6 +62,12 @@ json_leve = true
 mascote = "bcb-sgs"
 health_url = "https://api.bcb.gov.br/dados/serie/bcdata.sgs.1/dados?formato=json"
 
+[camara]
+docs_pasta = "politica"
+vitrine = false
+ci_integracao = false
+json_leve = false
+
 [capes]
 docs_pasta = "educacao"
 vitrine = false
@@ -81,6 +93,12 @@ vitrine = true
 ci_integracao = true
 json_leve = false
 mascote = "datasus"
+
+[ibge-referencia]
+docs_pasta = "ibge"
+vitrine = false
+ci_integracao = false
+json_leve = false
 
 [ibge-sidra]
 docs_pasta = "ibge"
@@ -114,6 +132,12 @@ vitrine = true
 ci_integracao = true
 json_leve = false
 health_url = "https://apitempo.inmet.gov.br/estacoes"
+
+[inpe]
+docs_pasta = "clima"
+vitrine = false
+ci_integracao = false
+json_leve = false
 
 [ipeadata]
 docs_pasta = "ipea"
@@ -157,6 +181,12 @@ vitrine = true
 ci_integracao = true
 json_leve = false
 mascote = "rtn"
+
+[siconfi]
+docs_pasta = "tesouro"
+vitrine = false
+ci_integracao = false
+json_leve = false
 
 [sigtap]
 docs_pasta = "saude"
