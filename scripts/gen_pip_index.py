@@ -9,6 +9,11 @@ pelo `backfill_metadata.py`) e este gerador só aponta para ele: o link do wheel
 ganha `data-core-metadata="sha256=<hex>"` (e o legado `data-dist-info-metadata`)
 quando a release traz o asset irmão. Wheel de release antiga, sem o asset, fica
 sem o atributo, como sempre foi.
+
+O `data-requires-python` dos arquivos da release mais recente sai do
+`Requires-Python` do mesmo `METADATA` quando o `registro.toml` não declara o
+valor: o sdist usa o do wheel da mesma release (é a mesma versão), e release
+sem o asset `.metadata` fica sem o atributo, como antes.
 """
 
 from __future__ import annotations
@@ -24,6 +29,7 @@ import tomllib
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
+from email.parser import BytesHeaderParser
 from pathlib import Path
 
 ORG_NAME = "Quantilica"
@@ -75,7 +81,8 @@ class Fetcher:
     # conhecido: hoje declarado no `registro.toml` (e aceito do registro
     # publicado, para quando o export passar a trazê-lo do pyproject). O índice
     # o põe em `data-requires-python` dos arquivos da release mais recente da
-    # distribuição atual (as antigas ficam como sempre foram instaláveis).
+    # distribuição atual (as antigas ficam como sempre foram instaláveis). Sem
+    # a declaração, o valor sai do `Requires-Python` do METADATA da release.
     requires_python: str | None = None
 
 
@@ -329,6 +336,15 @@ class ErroRepositorioAusente(ErroConsultaReleases):
     """
 
 
+class ErroLeituraMetadata(ErroConsultaReleases):
+    """Falha ao baixar o `.metadata` de um arquivo da release.
+
+    O build aborta: publicar o índice sem o `data-requires-python` (ou com um
+    valor errado) deixaria o pip resolver o pacote para a versão de Python
+    errada em silêncio.
+    """
+
+
 class _Falha5xx(Exception):
     """Status 5xx devolvido em resposta sem HTTPError: sinaliza nova tentativa."""
 
@@ -430,6 +446,44 @@ def _pagina_da_api(
     ) from ultimo
 
 
+def baixa_metadata(url: str) -> bytes:
+    """Baixa o `<arquivo>.metadata` da release (PEP 658), com novas tentativas.
+
+    5xx e falha de rede ganham até 2 novas tentativas com espera curta, como a
+    consulta à API. O asset ausente da release não chega aqui: quem chama
+    confere o irmão antes.
+
+    Raises:
+        ErroLeituraMetadata: HTTP 4xx/5xx ou falha de rede depois de 3
+            tentativas.
+    """
+    headers = {"User-Agent": "quantilica-index-builder"}
+    ultimo: Exception | None = None
+    for tentativa in range(TENTATIVAS):
+        try:
+            req = urllib.request.Request(url, headers=headers)
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                status = resp.status
+                if status >= 500:
+                    raise _Falha5xx(f"{status}")
+                return resp.read()
+        except urllib.error.HTTPError as exc:
+            if exc.code == 404:
+                raise ErroLeituraMetadata(
+                    f"metadata ausente em {url} (HTTP 404)"
+                ) from exc
+            ultimo = exc
+        except _Falha5xx as exc:
+            ultimo = exc
+        except OSError as exc:  # URLError, timeout de socket, DNS...
+            ultimo = exc
+        if tentativa + 1 < TENTATIVAS:
+            time.sleep(ESPERA_SEGUNDOS)
+    raise ErroLeituraMetadata(
+        f"falha ao baixar {url} após {TENTATIVAS} tentativas: {ultimo}"
+    ) from ultimo
+
+
 def fragmento_sha256(digest: str | None) -> str:
     """O fragmento `#sha256=<hex>` do link PEP 503, ou vazio se não houver.
 
@@ -446,14 +500,11 @@ def fragmento_sha256(digest: str | None) -> str:
     return ""
 
 
-def valor_core_metadata(wheel: dict, assets: dict[str, dict]) -> str | None:
-    """Valor do `data-core-metadata` do wheel, ou None se a release não o serve.
+def _metadata_irmao(wheel: dict, assets: dict[str, dict]) -> dict | None:
+    """O asset `<wheel>.metadata` no endereço exato do PEP 658, ou None.
 
-    O PEP 658 exige o `METADATA` em `<url do wheel>.metadata`. Só vale quando a
-    release traz o asset `<wheel>.metadata` e o endereço dele é exatamente o do
-    wheel mais `.metadata` (o GitHub pode trocar caracteres do nome do arquivo:
-    nesse caso o atributo mentiria). Com o `digest` do asset, o valor é
-    `sha256=<hex>`; sem ele, `true` (o PEP 658 aceita quando o hash não existe).
+    O GitHub pode trocar caracteres do nome do arquivo; nesse caso o atributo
+    mentiria (o instalador pediria um arquivo que não existe).
     """
     nome = wheel.get("name", "")
     if not nome.endswith(".whl"):
@@ -462,8 +513,56 @@ def valor_core_metadata(wheel: dict, assets: dict[str, dict]) -> str | None:
     url = wheel.get("browser_download_url", "")
     if not irmao or not url or irmao.get("browser_download_url") != url + ".metadata":
         return None
+    return irmao
+
+
+def valor_core_metadata(wheel: dict, assets: dict[str, dict]) -> str | None:
+    """Valor do `data-core-metadata` do wheel, ou None se a release não o serve.
+
+    O PEP 658 exige o `METADATA` em `<url do wheel>.metadata`. Só vale quando a
+    release traz o asset `<wheel>.metadata` e o endereço dele é exatamente o do
+    wheel mais `.metadata`. Com o `digest` do asset, o valor é `sha256=<hex>`;
+    sem ele, `true` (o PEP 658 aceita quando o hash não existe).
+    """
+    irmao = _metadata_irmao(wheel, assets)
+    if irmao is None:
+        return None
     sha = fragmento_sha256(irmao.get("digest"))
     return sha[1:] if sha else "true"  # "#sha256=<hex>" -> "sha256=<hex>"
+
+
+def requires_python_do_metadata(dados: bytes) -> str | None:
+    """O `Requires-Python` do `METADATA` (Core Metadata), ou None.
+
+    Só os cabeçalhos são lidos (até a primeira linha em branco): o corpo do
+    METADATA, a descrição, pode repetir o nome do campo.
+    """
+    cabecalhos = BytesHeaderParser().parsebytes(dados)
+    valor = cabecalhos.get("Requires-Python")
+    return valor.strip() if valor and valor.strip() else None
+
+
+def requires_python_da_release(
+    assets: dict[str, dict], cache: dict[str, str | None] | None = None
+) -> str | None:
+    """O `Requires-Python` do METADATA publicado na release, ou None.
+
+    O PEP 658 publica o `.metadata` do wheel; o sdist da mesma release usa o
+    mesmo valor (é a mesma versão). Release sem o asset, ou cujo METADATA não
+    traz o campo, fica sem o atributo. O `cache` evita baixar o mesmo arquivo
+    duas vezes quando dois nomes servem as mesmas releases.
+    """
+    cache = {} if cache is None else cache
+    for asset in assets.values():
+        irmao = _metadata_irmao(asset, assets)
+        if irmao is None:
+            continue
+        url = irmao.get("browser_download_url", "")
+        if url not in cache:
+            cache[url] = requires_python_do_metadata(baixa_metadata(url))
+        if cache[url]:
+            return cache[url]
+    return None
 
 
 def generate_index(registro: Registro | None = None) -> None:
@@ -472,6 +571,7 @@ def generate_index(registro: Registro | None = None) -> None:
     repos_do_pacote = registro.repos_do_pacote
     prefixos = registro.prefixo_de_arquivo
     requires_python = registro.requires_python_por_distribuicao
+    cache_metadata: dict[str, str | None] = {}
     SIMPLE_DIR.mkdir(parents=True, exist_ok=True)
 
     sources_map: dict[str, str] = {}
@@ -499,9 +599,16 @@ def generate_index(registro: Registro | None = None) -> None:
             continue
 
         links: list[str] = []
-        reqpy = requires_python.get(pkg_name)
+        reqpy_declarado = requires_python.get(pkg_name)
         for pos, release in enumerate(releases):
             assets_por_nome = {a.get("name", ""): a for a in release.get("assets", [])}
+            # O `requires_python` vale para os metadados da versão vigente: só
+            # os arquivos da release mais recente (a API devolve as releases da
+            # mais nova para a mais antiga) levam o atributo; as releases
+            # antigas ficam como sempre foram instaláveis. Sem declaração no
+            # registro, o valor sai do `Requires-Python` do METADATA publicado
+            # na release (PEP 658), resolvido no primeiro arquivo do pacote.
+            reqpy = reqpy_declarado
             for asset in release.get("assets", []):
                 name = asset.get("name", "")
                 download_url = asset.get("browser_download_url", "")
@@ -512,12 +619,11 @@ def generate_index(registro: Registro | None = None) -> None:
                     or name.endswith(".zip")
                 )
                 if is_pkg and asset_do_pacote(pkg_name, name, prefixos):
+                    if pos == 0 and reqpy is None:
+                        reqpy = requires_python_da_release(
+                            assets_por_nome, cache_metadata
+                        )
                     sha = fragmento_sha256(asset.get("digest"))
-                    # O `requires_python` vale para os metadados da versão
-                    # vigente: só os arquivos da release mais recente (a API
-                    # devolve as releases da mais nova para a mais antiga)
-                    # levam o atributo; as releases antigas ficam como sempre
-                    # foram instaláveis.
                     attr = (
                         f' data-requires-python="{html.escape(reqpy)}"'
                         if reqpy and pos == 0

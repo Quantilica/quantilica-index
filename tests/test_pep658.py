@@ -85,6 +85,9 @@ def gerador(tmp_path, monkeypatch):
     monkeypatch.setattr(gen, "REGISTRO_TOML", tmp_path / "registro.toml")
     (tmp_path / "public").mkdir()
     (tmp_path / "registro.toml").write_text(REGISTRO, encoding="utf-8")
+    # O gerador também baixa o METADATA para o `Requires-Python`; aqui o foco é
+    # o `data-core-metadata`, então o download não faz rede e devolve vazio.
+    monkeypatch.setattr(gen, "baixa_metadata", lambda url: b"")
 
     def gerar(releases: list[dict]) -> str:
         monkeypatch.setattr(gen, "fetch_releases", lambda repo, token=None: releases)
