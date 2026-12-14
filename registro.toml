@@ -79,7 +79,7 @@ docs_pasta = "comex"
 vitrine = true
 ci_integracao = true
 json_leve = false
-health_url = "https://balanca.economia.gov.br"
+health_url = "https://balanca.mdic.gov.br/balanca/bd/"
 
 [cvm]
 docs_pasta = "mercado-capitais"
@@ -131,7 +131,7 @@ docs_pasta = "clima"
 vitrine = true
 ci_integracao = true
 json_leve = false
-health_url = "https://apitempo.inmet.gov.br/estacoes"
+health_url = "https://apitempo.inmet.gov.br/estacoes/T"
 
 [inpe]
 docs_pasta = "clima"
