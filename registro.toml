@@ -169,6 +169,12 @@ vitrine = false
 ci_integracao = false
 json_leve = false
 
+[pncp]
+docs_pasta = "governo"
+vitrine = false
+ci_integracao = false
+json_leve = false
+
 [rfb-cnpj]
 docs_pasta = "empresas"
 vitrine = true
