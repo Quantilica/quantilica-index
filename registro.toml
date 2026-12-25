@@ -94,6 +94,12 @@ ci_integracao = true
 json_leve = false
 mascote = "datasus"
 
+[ibge-microdados]
+docs_pasta = "ibge"
+vitrine = false
+ci_integracao = false
+json_leve = false
+
 [ibge-referencia]
 docs_pasta = "ibge"
 vitrine = false
