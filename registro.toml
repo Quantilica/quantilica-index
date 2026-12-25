@@ -23,6 +23,12 @@ vitrine = true
 ci_integracao = true
 json_leve = false
 
+[anatel]
+docs_pasta = "telecomunicacoes"
+vitrine = false
+ci_integracao = false
+json_leve = false
+
 [aneel]
 docs_pasta = "energia"
 vitrine = false
